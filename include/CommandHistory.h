@@ -29,6 +29,18 @@ struct FlightSnapshot {
     bool prevEmergencyResolved;
     int tick;
     string actionType;
+    bool prevCleared = false;
+    int prevDeadline = -1;
+    int emergencyChange = 0;
+    int expectedPriority = -1;
+    int expectedDeadline = -1;
+    bool expectedResolved = false;
+    bool expectedCleared = false;
+    string expectedRunway;
+    string corridorU;
+    string corridorV;
+    int corridorWeight = 0;
+    int eventTick = 0;
     int credibilityChange; // Reversible credibility impact
 
     FlightSnapshot()
