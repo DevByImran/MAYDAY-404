@@ -224,6 +224,17 @@ bool RadarSweep::searchMissingFlight(const string& callsign, int currentTick, st
     return false;
 }
 
+bool RadarSweep::setMissingResolved(const string& callsign, bool resolved, int currentTick) {
+    for (int i = 0; i < missingCount; ++i) {
+        if (missingList[i].callsign == callsign && currentTick <= missingList[i].deadlineTick
+            && missingList[i].isResolved != resolved) {
+            missingList[i].isResolved = resolved;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool RadarSweep::checkExpiredMissingFlights(int currentTick, string& alertMsg) {
     bool hasExpired = false;
     for (int i = 0; i < missingCount; ++i) {
