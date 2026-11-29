@@ -228,7 +228,9 @@ void runAllUnitTests() {
     {
         GameEngine engine;
         engine.startNewGame("DIAGNOSTIC_BOT");
-        for (int i = 0; i < 5; ++i) engine.advanceOneTick();
+        engine.executeAction(4, "PK303");
+        engine.executeAction(1, "AF707");
+        for (int i = 0; i < 4; ++i) engine.advanceOneTick();
         if (engine.getCurrentTick() != 6) { cout << "FAIL\n"; return; }
         cout << "      -> Module 10 & 11 passed!\n";
     }
