@@ -1,0 +1,13 @@
+================================================================================
+                           MAIN MENU - ATC SIMULATOR
+================================================================================
+1. Start New Simulation (Become Chief Radar Officer)
+2. View Airspace Network Map & Graph Traversal
+3. Run BST vs AVL Balancing Demonstration (15 Ordered Callsigns)
+4. Run Minimum Spanning Tree (MST) Radar Coverage Analysis
+5. View Leaderboard (Past Operations Record)
+6. View Rules & Emergency Procedures
+7. About Project & Data Structures
+8. Run System Diagnostic & Automated Unit Tests
+9. Exit
+================================================================================

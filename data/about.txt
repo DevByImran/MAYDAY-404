@@ -1,0 +1,29 @@
+================================================================================
+                    AIR TRAFFIC CONTROL (ATC) SIMULATOR
+                Data Structures & Algorithms Semester Project
+================================================================================
+
+Role: Chief Radar Officer (CRO)
+Mission: Safeguard the airport airspace over 30 critical ticks (15 minutes).
+Safely land normal flights, coordinate emergency responses, counter cyber
+warfare and hijack threats, search for missing aircraft, and navigate through
+complex airspace corridors using advanced data structures and algorithms.
+
+Key Data Structures Demonstrated:
+- Dynamic Memory & Pointer Management
+- Singly Linked Lists (Active Flight Registry)
+- Doubly Linked Lists (Command History Log)
+- Stacks (LIFO Undo and Redo Engines)
+- Queues (FIFO Normal Landing Queue & BFS Queue)
+- Hash Table with Linear Probing (O(1) Flight Lookup)
+- Binary Search Tree (Alphabetical Callsign Registry)
+- AVL Tree (Self-Balancing Tree with LL, RR, LR, RL Rotations)
+- Min-Heap Priority Queue (Urgency-Based Emergency Dispatch)
+- Graph Representation (Synchronized Adjacency List & Adjacency Matrix)
+- Breadth-First Search (BFS Airspace Radar Sweeps & Missing Plane Search)
+- Depth-First Search (DFS Airspace Reachability & Sector Traversal)
+- Dijkstra's Algorithm (Optimal Emergency Intercept Route Pathfinding)
+- Minimum Spanning Tree (MST Radar Network Coverage Optimization)
+
+Developed for University Data Structures & Algorithms viva and evaluation.
+================================================================================
