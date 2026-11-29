@@ -313,7 +313,7 @@ bool LeaderBoard::appendLeaderboard(const string& filename, const LeaderboardRec
          << record.reason << "\n";
 
     file.close();
-    return true;
+    return !file.fail();
 }
 
 void LeaderBoard::displayLeaderboard(const string& filename) {
