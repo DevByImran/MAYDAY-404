@@ -72,13 +72,17 @@ void GameEngine::startNewGame(const string& playerName) {
     warSpawnTick = 0;
     activeCyberAlert = false;
     cyberSpawnTick = 0;
+    cyberDisabledCorridorU = "";
+    cyberDisabledCorridorV = "";
+    cyberDisabledWeight = 0;
 
     // Reset data structures
+    landingHub.clear();
     registry.destroyList();
+    registry.clearCrew();
     hashTable.clear();
     bst.destroyTree();
     avl.destroyTree();
-    landingHub.removeFlightFromAll("");
     history.clearAll();
     radar.clearMissingFlights();
 
@@ -104,6 +108,9 @@ void GameEngine::updateFlightRoute(Flight* f) {
     RouteResult res = routeFinder.findFastestRoute(f->currentSector, f->assignedRunway);
     if (res.reachable) {
         f->setRoute(res.path, res.pathLength);
+    } else {
+        f->routeLength = 0;
+        f->routeStep = 0;
     }
 }
 
@@ -145,12 +152,14 @@ void GameEngine::advanceFlights() {
                 string nextSector = f->plannedRoute[f->routeStep + 1];
                 bool nextIsRunway = airspace.isRunway(airspace.getSectorIndex(nextSector));
                 if (nextIsRunway) {
-                    if (f->clearedForLanding) {
+                    if (f->clearedForLanding && airspace.getWeight(f->currentSector, nextSector) != GRAPH_INF) {
                         f->currentSector = nextSector;
                         f->routeStep++;
                         processSuccessfulLanding(f);
                         curr = nextNode;
                         continue;
+                    } else if (airspace.getWeight(f->currentSector, nextSector) == GRAPH_INF) {
+                        updateFlightRoute(f);
                     } else {
                         // Aircraft holds in current sector awaiting landing clearance
                     }
@@ -217,24 +226,25 @@ void GameEngine::escalateEmergencies() {
     while (curr != nullptr) {
         Flight* f = curr->flight;
         if (f != nullptr && f->status == "ACTIVE" && !f->isEmergencyResolved) {
-            int age = currentTick - f->arrivalTick;
+            int deadline = f->emergencyDeadline;
+            if (deadline < 0) deadline = f->arrivalTick + priorityDeadline(f->priorityLevel);
 
-            if (f->priorityLevel == 2 && age >= rules.deadlineHijack) { // Hijack
+            if (f->priorityLevel == 2 && currentTick >= deadline) { // Hijack
                 isGameRunning = false;
                 gameWon = false;
                 terminationReason = "Hijackers seized control of flight " + f->callsign + "!";
                 return;
-            } else if (f->priorityLevel == 6 && age >= rules.deadlineMedical) { // Medical
+            } else if (f->priorityLevel == 6 && currentTick >= deadline) { // Medical
                 credibility -= rules.penaltyMedical;
                 f->isEmergencyResolved = true;
                 cout << "\n[ATC Incident] Medical deadline expired on " << f->callsign
                      << "! Critical passenger casualty incurred. Credibility -" << rules.penaltyMedical << ".\n";
-            } else if (f->priorityLevel == 7 && age >= rules.deadlineWeather) { // Weather
+            } else if (f->priorityLevel == 7 && currentTick >= deadline) { // Weather
                 isGameRunning = false;
                 gameWon = false;
                 terminationReason = "Flight " + f->callsign + " encountered violent storm windshear and crashed!";
                 return;
-            } else if (f->priorityLevel == 8 && age >= rules.deadlineMechanical) { // Mechanical
+            } else if (f->priorityLevel == 8 && currentTick >= deadline) { // Mechanical
                 isGameRunning = false;
                 gameWon = false;
                 terminationReason = "Flight " + f->callsign + " suffered structural flight control failure and crashed!";
@@ -286,12 +296,25 @@ void GameEngine::processScenarioEvents() {
                 warSpawnTick = currentTick;
                 cout << "\n[MILITARY DEFENSE ALERT] " << scenarioEvents[i].description << "\n";
             } else if (scenarioEvents[i].type == EVENT_WEATHER) {
+                FlightNode* curr = registry.getHead();
+                while (curr != nullptr) {
+                    Flight* f = curr->flight;
+                    if (f != nullptr && f->status == "ACTIVE" &&
+                        f->currentSector == scenarioEvents[i].target && f->priorityLevel >= 7) {
+                        changePriority(f, 7);
+                        f->isEmergencyResolved = false;
+                        f->clearedForLanding = false;
+                        f->emergencyDeadline = currentTick + rules.deadlineWeather;
+                    }
+                    curr = curr->next;
+                }
                 cout << "\n[SEVERE WEATHER ALERT] " << scenarioEvents[i].description << "\n";
             } else if (scenarioEvents[i].type == EVENT_MECHANICAL) {
                 Flight* f = hashTable.find(scenarioEvents[i].target);
                 if (f != nullptr) {
-                    f->priorityLevel = 8;
-                    landingHub.insertEmergency(f);
+                    changePriority(f, 8);
+                    f->isEmergencyResolved = false;
+                    f->emergencyDeadline = currentTick + rules.deadlineMechanical;
                 }
                 cout << "\n[MECHANICAL EMERGENCY] " << scenarioEvents[i].description << "\n";
             }
@@ -313,14 +336,16 @@ void GameEngine::processSuccessfulLanding(Flight* f) {
     registry.removeFlight(cs);
 
     flightsLanded++;
-    credibility += rules.rewardLanding;
+    int oldCredibility = credibility;
+    changeCredibility(rules.rewardLanding);
     history.logCommand("LANDED_SAFELY", cs, currentTick);
 
     cout << "\n[ATC SUCCESS] Flight " << cs << " landed safely! Airport Credibility +"
-         << rules.rewardLanding << " (Now: " << credibility << ")\n";
+         << credibility - oldCredibility << " (Now: " << credibility << ")\n";
 }
 
 bool GameEngine::checkWinLoseConditions() {
+    if (!isGameRunning) return true;
     if (credibility <= 0) {
         isGameRunning = false;
         gameWon = false;
@@ -341,7 +366,7 @@ void GameEngine::displayDashboard() const {
     cout << "                          ATC RADAR OPERATIONS CENTER                          \n";
     cout << "================================================================================\n";
     cout << " CRO: " << left << setw(18) << croName
-         << " TICK: " << setfill('0') << setw(2) << currentTick << " / " << rules.winTick << setfill(' ')
+         << " TICK: " << right << setfill('0') << setw(2) << currentTick << left << " / " << rules.winTick << setfill(' ')
          << "      CREDIBILITY: " << credibility
          << "      LANDED: " << flightsLanded << "\n";
     cout << "--------------------------------------------------------------------------------\n";
@@ -393,44 +418,96 @@ void GameEngine::displayDashboard() const {
     cout << "Enter Action Choice (1 - 17): ";
 }
 
-bool GameEngine::handleClearRunway() {
-    cout << "\nEnter Flight Callsign to clear for landing: ";
-    string cs;
-    cin >> cs;
+void GameEngine::changeCredibility(int amount) {
+    credibility += amount;
+    if (credibility > 100) credibility = 100;
+    if (credibility < 0) credibility = 0;
+}
+
+int GameEngine::priorityDeadline(int priority) const {
+    switch (priority) {
+        case 2: return rules.deadlineHijack;
+        case 6: return rules.deadlineMedical;
+        case 7: return rules.deadlineWeather;
+        case 8: return rules.deadlineMechanical;
+        default: return -1;
+    }
+}
+
+void GameEngine::changePriority(Flight* f, int priority) {
+    if (f->priorityLevel == priority) return;
+    landingHub.removeFlightFromAll(f->callsign);
+    f->priorityLevel = priority;
+    if (priority == 9) landingHub.enqueueNormal(f);
+    else landingHub.insertEmergency(f);
+}
+
+FlightSnapshot GameEngine::captureFlight(Flight* f, const string& action) const {
+    FlightSnapshot snap(f->callsign, f->assignedRunway, f->priorityLevel,
+                        f->currentSector, f->status, f->isEmergencyResolved,
+                        currentTick, action);
+    snap.prevCleared = f->clearedForLanding;
+    snap.prevDeadline = f->emergencyDeadline;
+    return snap;
+}
+
+void GameEngine::setExpectedState(FlightSnapshot& snap, Flight* f) const {
+    snap.expectedPriority = f->priorityLevel;
+    snap.expectedDeadline = f->emergencyDeadline;
+    snap.expectedResolved = f->isEmergencyResolved;
+    snap.expectedCleared = f->clearedForLanding;
+    snap.expectedRunway = f->assignedRunway;
+}
+
+bool GameEngine::handleClearRunway(bool interactive, string cs) {
+    if (interactive) {
+        cout << "\nEnter Flight Callsign to clear for landing: ";
+        if (!(cin >> cs)) return false;
+    }
     Flight* f = hashTable.find(cs);
     if (f == nullptr) {
         cout << "[ATC Error] Flight '" << cs << "' not found in active airspace.\n";
         return false;
     }
 
+    if (f->clearedForLanding) {
+        cout << "[ATC Error] Flight already cleared for landing.\n";
+        return false;
+    }
+    if ((f->priorityLevel == 7 || f->priorityLevel == 2) && !f->isEmergencyResolved) {
+        cout << "[ATC Error] Resolve pending emergency before clearance.\n";
+        return false;
+    }
+
     // Save snapshot for Undo
-    FlightSnapshot snap(f->callsign, f->assignedRunway, f->priorityLevel,
-                       f->currentSector, f->status, f->isEmergencyResolved,
-                       currentTick, "CLEAR_RUNWAY");
-    history.pushUndoSnapshot(snap);
-    history.clearRedoStack();
+    FlightSnapshot snap = captureFlight(f, "CLEAR_RUNWAY");
 
     f->clearedForLanding = true;
+    setExpectedState(snap, f);
+    history.pushUndoSnapshot(snap);
+    history.clearRedoStack();
     history.logCommand("CLEAR_RUNWAY", cs, currentTick);
     cout << "[ATC] Flight " << cs << " cleared for landing on " << f->assignedRunway << ".\n";
     return true;
 }
 
-bool GameEngine::handleRerouteFlight() {
-    cout << "\nEnter Flight Callsign to reroute: ";
-    string cs;
-    cin >> cs;
+bool GameEngine::handleRerouteFlight(bool interactive, string cs, string newRunway) {
+    if (interactive) {
+        cout << "\nEnter Flight Callsign to reroute: ";
+        if (!(cin >> cs)) return false;
+    }
     Flight* f = hashTable.find(cs);
     if (f == nullptr) {
         cout << "[ATC Error] Flight '" << cs << "' not found.\n";
         return false;
     }
 
-    cout << "Available Runways: Runway 12 (West), Runway 04 (East), Runway 17 (South), Runway 09 (North)\n";
-    cout << "Enter New Assigned Runway: ";
-    string newRunway;
-    cin.ignore();
-    getline(cin, newRunway);
+    if (interactive) {
+        cout << "Available Runways: Runway 12 (West), Runway 04 (East), Runway 17 (South), Runway 09 (North)\n";
+        cout << "Enter New Assigned Runway: ";
+        cin.ignore(1000, '\n');
+        if (!getline(cin, newRunway)) return false;
+    }
     newRunway = LeaderBoard::trim(newRunway);
 
     if (airspace.getSectorIndex(newRunway) == -1 || !airspace.isRunway(airspace.getSectorIndex(newRunway))) {
@@ -438,63 +515,74 @@ bool GameEngine::handleRerouteFlight() {
         return false;
     }
 
-    FlightSnapshot snap(f->callsign, f->assignedRunway, f->priorityLevel,
-                       f->currentSector, f->status, f->isEmergencyResolved,
-                       currentTick, "REROUTE");
-    history.pushUndoSnapshot(snap);
-    history.clearRedoStack();
+    if (newRunway == f->assignedRunway || !routeFinder.findFastestRoute(f->currentSector, newRunway).reachable) {
+        cout << "[ATC Error] Select a different reachable runway.\n";
+        return false;
+    }
+
+    FlightSnapshot snap = captureFlight(f, "REROUTE");
+    if (f->priorityLevel == 7 && !f->isEmergencyResolved) snap.emergencyChange = 1;
 
     f->assignedRunway = newRunway;
     updateFlightRoute(f);
-    if (f->priorityLevel == 7) { // Weather emergency resolved by reroute!
+    if (f->priorityLevel == 7 && !f->isEmergencyResolved) { // Weather emergency resolved by reroute!
         f->isEmergencyResolved = true;
         emergenciesResolved++;
         cout << "[ATC] Severe weather hazard avoided! Emergency marked resolved.\n";
     }
 
+    setExpectedState(snap, f);
+    history.pushUndoSnapshot(snap);
+    history.clearRedoStack();
     history.logCommand("REROUTE", cs, currentTick);
     cout << "[ATC] Flight " << cs << " successfully rerouted to " << newRunway << ".\n";
     return true;
 }
 
-bool GameEngine::handleEscalatePriority() {
-    cout << "\nEnter Flight Callsign to escalate: ";
-    string cs;
-    cin >> cs;
+bool GameEngine::handleEscalatePriority(bool interactive, string cs, string priority) {
+    if (interactive) {
+        cout << "\nEnter Flight Callsign to escalate: ";
+        if (!(cin >> cs)) return false;
+    }
     Flight* f = hashTable.find(cs);
     if (f == nullptr) {
         cout << "[ATC Error] Flight not found.\n";
         return false;
     }
 
-    cout << "Enter New Priority Level (1=War, 2=Hijack, 5=Fuel, 6=Medical, 7=Weather, 8=Mechanical): ";
+    if (interactive) {
+        cout << "Enter New Priority Level (1-9): ";
+        if (!(cin >> priority)) return false;
+    }
     int p;
-    if (!(cin >> p) || p < 1 || p > 9) {
-        cin.clear();
-        cin.ignore(1000, '\n');
+    char extra;
+    stringstream input(priority);
+    if (!(input >> p) || (input >> extra) || p < 1 || p > 9 || p == f->priorityLevel) {
         cout << "[ATC Error] Invalid priority level.\n";
         return false;
     }
 
-    FlightSnapshot snap(f->callsign, f->assignedRunway, f->priorityLevel,
-                       f->currentSector, f->status, f->isEmergencyResolved,
-                       currentTick, "ESCALATE_PRIORITY");
+    FlightSnapshot snap = captureFlight(f, "ESCALATE_PRIORITY");
+
+    changePriority(f, p);
+    f->isEmergencyResolved = false;
+    int deadline = priorityDeadline(p);
+    f->emergencyDeadline = deadline < 0 ? -1 : currentTick + deadline;
+
+    setExpectedState(snap, f);
     history.pushUndoSnapshot(snap);
     history.clearRedoStack();
-
-    landingHub.removeFlightFromAll(f->callsign);
-    f->priorityLevel = p;
-    landingHub.insertEmergency(f);
-
     history.logCommand("ESCALATE_PRIORITY", cs, currentTick);
     cout << "[ATC] Priority of " << cs << " escalated to " << Flight::getPriorityName(p) << ".\n";
     return true;
 }
 
-bool GameEngine::handleInterceptHijack() {
+bool GameEngine::handleInterceptHijack(bool interactive, string cs) {
     if (activeWarIncident) {
         cout << "\n[AIR DEFENSE SCRAMBLE] Scrambling fighter interceptors against military intrusion!\n";
         FlightSnapshot snap("MILITARY_INTRUSION", "", 1, "", "", activeWarIncident, currentTick, "INTERCEPT_WAR");
+        snap.emergencyChange = 1;
+        snap.eventTick = warSpawnTick;
         history.pushUndoSnapshot(snap);
         history.clearRedoStack();
 
@@ -505,27 +593,27 @@ bool GameEngine::handleInterceptHijack() {
         return true;
     }
 
-    cout << "\nEnter Callsign of hijacked flight to intercept: ";
-    string cs;
-    cin >> cs;
+    if (interactive) {
+        cout << "\nEnter Callsign of hijacked flight to intercept: ";
+        if (!(cin >> cs)) return false;
+    }
     Flight* f = hashTable.find(cs);
     if (f == nullptr || f->priorityLevel != 2) {
         cout << "[ATC Error] Callsign is not currently classified as a Hijack emergency.\n";
         return false;
     }
 
-    FlightSnapshot snap(f->callsign, f->assignedRunway, f->priorityLevel,
-                       f->currentSector, f->status, f->isEmergencyResolved,
-                       currentTick, "INTERCEPT_HIJACK");
-    history.pushUndoSnapshot(snap);
-    history.clearRedoStack();
+    FlightSnapshot snap = captureFlight(f, "INTERCEPT_HIJACK");
+    snap.emergencyChange = 1;
 
     f->isEmergencyResolved = true;
-    f->priorityLevel = 9; // Neutralized
-    landingHub.removeFlightFromAll(f->callsign);
-    landingHub.enqueueNormal(f);
+    changePriority(f, 9); // Neutralized
+    f->emergencyDeadline = -1;
     emergenciesResolved++;
 
+    setExpectedState(snap, f);
+    history.pushUndoSnapshot(snap);
+    history.clearRedoStack();
     history.logCommand("INTERCEPT_HIJACK", cs, currentTick);
     cout << "[ATC] Tactical security forces intercepted and secured flight " << cs << "!\n";
     return true;
@@ -538,6 +626,11 @@ bool GameEngine::handleCounterCyber() {
     }
 
     FlightSnapshot snap("CYBER_SYSTEM", "", 3, "", "", activeCyberAlert, currentTick, "COUNTER_CYBER");
+    snap.emergencyChange = 1;
+    snap.eventTick = cyberSpawnTick;
+    snap.corridorU = cyberDisabledCorridorU;
+    snap.corridorV = cyberDisabledCorridorV;
+    snap.corridorWeight = cyberDisabledWeight;
     history.pushUndoSnapshot(snap);
     history.clearRedoStack();
 
@@ -555,21 +648,82 @@ bool GameEngine::handleCounterCyber() {
     return true;
 }
 
-bool GameEngine::handleSearchMissing() {
-    cout << "\nEnter Callsign of missing flight to search: ";
-    string cs;
-    cin >> cs;
+bool GameEngine::handleSearchMissing(bool interactive, string cs) {
+    if (interactive) {
+        cout << "\nEnter Callsign of missing flight to search: ";
+        if (!(cin >> cs)) return false;
+    }
 
     string result;
     bool found = radar.searchMissingFlight(cs, currentTick, result);
     cout << result << "\n";
     if (found) {
-        credibility += rules.rewardMissingFound;
+        FlightSnapshot snap(cs, "", 4, "", "", false, currentTick, "SEARCH_MISSING");
+        int oldCredibility = credibility;
+        changeCredibility(rules.rewardMissingFound);
+        snap.credibilityChange = credibility - oldCredibility;
+        snap.emergencyChange = 1;
+        history.pushUndoSnapshot(snap);
+        history.clearRedoStack();
         emergenciesResolved++;
         history.logCommand("SEARCH_MISSING", cs, currentTick);
         return true;
     }
     return false;
+}
+
+bool GameEngine::restoreSnapshot(const FlightSnapshot& s, FlightSnapshot& opposite) {
+    opposite = s;
+    if (s.actionType == "COUNTER_CYBER") {
+        if (cyberSpawnTick != s.eventTick || activeCyberAlert == s.prevEmergencyResolved) return false;
+        opposite.prevEmergencyResolved = activeCyberAlert;
+        opposite.corridorU = cyberDisabledCorridorU;
+        opposite.corridorV = cyberDisabledCorridorV;
+        opposite.corridorWeight = cyberDisabledWeight;
+        if (!cyberDisabledCorridorU.empty()) {
+            airspace.restoreCorridor(cyberDisabledCorridorU, cyberDisabledCorridorV, cyberDisabledWeight);
+        }
+        activeCyberAlert = s.prevEmergencyResolved;
+        cyberDisabledCorridorU = s.corridorU;
+        cyberDisabledCorridorV = s.corridorV;
+        cyberDisabledWeight = s.corridorWeight;
+        if (!cyberDisabledCorridorU.empty()) {
+            airspace.removeCorridor(cyberDisabledCorridorU, cyberDisabledCorridorV);
+        }
+    } else if (s.actionType == "INTERCEPT_WAR") {
+        if (warSpawnTick != s.eventTick || activeWarIncident == s.prevEmergencyResolved) return false;
+        opposite.prevEmergencyResolved = activeWarIncident;
+        activeWarIncident = s.prevEmergencyResolved;
+    } else if (s.actionType == "SEARCH_MISSING") {
+        if (!radar.setMissingResolved(s.callsign, s.prevEmergencyResolved, currentTick)) return false;
+        opposite.prevEmergencyResolved = !s.prevEmergencyResolved;
+    } else {
+        Flight* f = hashTable.find(s.callsign);
+        if (f == nullptr || f->status != "ACTIVE") return false;
+        if (f->priorityLevel != s.expectedPriority || f->emergencyDeadline != s.expectedDeadline ||
+            f->isEmergencyResolved != s.expectedResolved || f->clearedForLanding != s.expectedCleared ||
+            f->assignedRunway != s.expectedRunway) return false;
+        opposite = captureFlight(f, s.actionType);
+        if (s.actionType == "CLEAR_RUNWAY") {
+            f->clearedForLanding = s.prevCleared;
+        } else if (s.actionType == "REROUTE") {
+            f->assignedRunway = s.prevRunway;
+            f->isEmergencyResolved = s.prevEmergencyResolved;
+            updateFlightRoute(f);
+        } else {
+            changePriority(f, s.prevPriority);
+            f->isEmergencyResolved = s.prevEmergencyResolved;
+            f->emergencyDeadline = s.prevDeadline;
+        }
+        setExpectedState(opposite, f);
+    }
+
+    int oldCredibility = credibility;
+    changeCredibility(-s.credibilityChange);
+    opposite.credibilityChange = oldCredibility - credibility;
+    emergenciesResolved -= s.emergencyChange;
+    opposite.emergencyChange = -s.emergencyChange;
+    return true;
 }
 
 bool GameEngine::handleUndo() {
@@ -579,22 +733,12 @@ bool GameEngine::handleUndo() {
     }
 
     FlightSnapshot s = history.popUndoSnapshot();
-    history.pushRedoSnapshot(s);
-
-    if (s.actionType == "COUNTER_CYBER") {
-        activeCyberAlert = true;
-    } else {
-        Flight* f = hashTable.find(s.callsign);
-        if (f != nullptr) {
-            f->assignedRunway = s.prevRunway;
-            f->priorityLevel = s.prevPriority;
-            f->currentSector = s.prevSector;
-            f->status = s.prevStatus;
-            f->isEmergencyResolved = s.prevEmergencyResolved;
-            updateFlightRoute(f);
-        }
+    FlightSnapshot opposite;
+    if (!restoreSnapshot(s, opposite)) {
+        cout << "[ATC Error] Cannot undo: command is no longer applicable.\n";
+        return false;
     }
-
+    history.pushRedoSnapshot(opposite);
     history.logCommand("UNDO_" + s.actionType, s.callsign, currentTick);
     cout << "[ATC] Operation '" << s.actionType << "' on " << s.callsign << " undone.\n";
     return true;
@@ -607,15 +751,12 @@ bool GameEngine::handleRedo() {
     }
 
     FlightSnapshot s = history.popRedoSnapshot();
-    history.pushUndoSnapshot(s);
-
-    if (s.actionType == "COUNTER_CYBER") {
-        activeCyberAlert = false;
-    } else if (s.actionType == "CLEAR_RUNWAY") {
-        Flight* f = hashTable.find(s.callsign);
-        if (f != nullptr) f->clearedForLanding = true;
+    FlightSnapshot opposite;
+    if (!restoreSnapshot(s, opposite)) {
+        cout << "[ATC Error] Cannot redo: command is no longer applicable.\n";
+        return false;
     }
-
+    history.pushUndoSnapshot(opposite);
     history.logCommand("REDO_" + s.actionType, s.callsign, currentTick);
     cout << "[ATC] Operation '" << s.actionType << "' redone.\n";
     return true;
@@ -634,9 +775,11 @@ void GameEngine::viewRadar() {
         if (mode == 1) {
             radar.bfsFrom("Control Tower");
             radar.identifyTwoHopSectors("Control Tower");
-        } else {
+        } else if (mode == 2) {
             radar.dfsFrom("Control Tower");
             radar.runRunway27Demonstration();
+        } else {
+            cout << "[ATC Error] Invalid radar mode.\n";
         }
     } else {
         cin.clear();
@@ -683,126 +826,34 @@ void GameEngine::viewDataStructureStats() {
 }
 
 void GameEngine::advanceOneTick() {
+    if (!isGameRunning) return;
     advanceFlights();
-    escalateEmergencies();
-    processScenarioEvents();
+    if (isGameRunning) escalateEmergencies();
+    if (isGameRunning && credibility > 0) processScenarioEvents();
     currentTick++;
     actionsRemainingThisTurn = rules.actionsPerTurn;
     checkWinLoseConditions();
 }
 
 bool GameEngine::executeAction(int choice, const string& p1, const string& p2) {
+    if (!isGameRunning) return false;
     bool consumedAction = false;
     switch (choice) {
-        case 1: { // Clear runway
-            Flight* f = hashTable.find(p1);
-            if (f != nullptr) {
-                FlightSnapshot snap(f->callsign, f->assignedRunway, f->priorityLevel,
-                                   f->currentSector, f->status, f->isEmergencyResolved,
-                                   currentTick, "CLEAR_RUNWAY");
-                history.pushUndoSnapshot(snap);
-                f->clearedForLanding = true;
-                history.logCommand("CLEAR_RUNWAY", p1, currentTick);
-                consumedAction = true;
-            }
-            break;
-        }
-        case 2: { // Reroute
-            Flight* f = hashTable.find(p1);
-            if (f != nullptr && airspace.getSectorIndex(p2) != -1) {
-                FlightSnapshot snap(f->callsign, f->assignedRunway, f->priorityLevel,
-                                   f->currentSector, f->status, f->isEmergencyResolved,
-                                   currentTick, "REROUTE");
-                history.pushUndoSnapshot(snap);
-                f->assignedRunway = p2;
-                updateFlightRoute(f);
-                if (f->priorityLevel == 7) {
-                    f->isEmergencyResolved = true;
-                    emergenciesResolved++;
-                }
-                history.logCommand("REROUTE", p1, currentTick);
-                consumedAction = true;
-            }
-            break;
-        }
-        case 3: { // Escalate priority
-            Flight* f = hashTable.find(p1);
-            if (f != nullptr) {
-                int p = stoi(p2);
-                landingHub.removeFlightFromAll(f->callsign);
-                f->priorityLevel = p;
-                landingHub.insertEmergency(f);
-                history.logCommand("ESCALATE_PRIORITY", p1, currentTick);
-                consumedAction = true;
-            }
-            break;
-        }
-        case 4: { // Intercept hijack or war
-            if (p1 == "WAR" || activeWarIncident) {
-                activeWarIncident = false;
-                emergenciesResolved++;
-                history.logCommand("INTERCEPT_WAR", "AIR_DEFENSE", currentTick);
-                consumedAction = true;
-                break;
-            }
-            Flight* f = hashTable.find(p1);
-            if (f != nullptr && f->priorityLevel == 2) {
-                f->isEmergencyResolved = true;
-                f->priorityLevel = 9;
-                landingHub.removeFlightFromAll(f->callsign);
-                landingHub.enqueueNormal(f);
-                emergenciesResolved++;
-                history.logCommand("INTERCEPT_HIJACK", p1, currentTick);
-                consumedAction = true;
-            }
-            break;
-        }
-        case 5: { // Counter cyber
-            if (activeCyberAlert) {
-                activeCyberAlert = false;
-                if (!cyberDisabledCorridorU.empty()) {
-                    airspace.restoreCorridor(cyberDisabledCorridorU, cyberDisabledCorridorV, cyberDisabledWeight);
-                    cyberDisabledCorridorU = "";
-                    cyberDisabledCorridorV = "";
-                }
-                emergenciesResolved++;
-                history.logCommand("COUNTER_CYBER", "CYBER_ALERT", currentTick);
-                consumedAction = true;
-            }
-            break;
-        }
-        case 6: { // Search missing
-            string res;
-            if (radar.searchMissingFlight(p1, currentTick, res)) {
-                credibility += rules.rewardMissingFound;
-                emergenciesResolved++;
-                history.logCommand("SEARCH_MISSING", p1, currentTick);
-                consumedAction = true;
-            }
-            break;
-        }
-        case 7: { // Undo
-            if (history.canUndo()) {
-                FlightSnapshot s = history.popUndoSnapshot();
-                Flight* f = hashTable.find(s.callsign);
-                if (f != nullptr) {
-                    f->assignedRunway = s.prevRunway;
-                    f->priorityLevel = s.prevPriority;
-                }
-                history.logCommand("UNDO", s.callsign, currentTick);
-                consumedAction = true;
-            }
-            break;
-        }
-        default:
-            break;
+        case 1: consumedAction = handleClearRunway(false, p1); break;
+        case 2: consumedAction = handleRerouteFlight(false, p1, p2); break;
+        case 3: consumedAction = handleEscalatePriority(false, p1, p2); break;
+        case 4: consumedAction = handleInterceptHijack(false, p1); break;
+        case 5: consumedAction = handleCounterCyber(); break;
+        case 6: consumedAction = handleSearchMissing(false, p1); break;
+        case 7: consumedAction = handleUndo(); break;
+        case 8: consumedAction = handleRedo(); break;
+        case 16: advanceOneTick(); return true;
+        default: break;
     }
 
     if (consumedAction) {
         actionsRemainingThisTurn--;
-        if (actionsRemainingThisTurn <= 0) {
-            advanceOneTick();
-        }
+        if (actionsRemainingThisTurn <= 0) advanceOneTick();
     }
     return consumedAction;
 }
@@ -914,6 +965,9 @@ void GameEngine::displayGameOverScreen() {
     rec.outcome = gameWon ? "VICTORY" : "DEFEAT";
     rec.reason = terminationReason;
 
-    LeaderBoard::appendLeaderboard("data/leaderboard.txt", rec);
-    cout << "[Persistence] Debriefing record saved to leaderboard.txt.\n\n";
+    if (LeaderBoard::appendLeaderboard("data/leaderboard.txt", rec)) {
+        cout << "[Persistence] Debriefing record saved to leaderboard.txt.\n\n";
+    } else {
+        cout << "[ATC Error] Debriefing record could not be saved.\n\n";
+    }
 }
