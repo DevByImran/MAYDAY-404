@@ -73,13 +73,20 @@ private:
     // Step 8: Win / Lose checking
     bool checkWinLoseConditions();
 
+    void changePriority(Flight* f, int priority);
+    FlightSnapshot captureFlight(Flight* f, const string& action) const;
+    void setExpectedState(FlightSnapshot& snap, Flight* f) const;
+    bool restoreSnapshot(const FlightSnapshot& s, FlightSnapshot& opposite);
+    void changeCredibility(int amount);
+    int priorityDeadline(int priority) const;
+
     // Command Handlers
-    bool handleClearRunway();
-    bool handleRerouteFlight();
-    bool handleEscalatePriority();
-    bool handleInterceptHijack();
+    bool handleClearRunway(bool interactive = true, string cs = "");
+    bool handleRerouteFlight(bool interactive = true, string cs = "", string newRunway = "");
+    bool handleEscalatePriority(bool interactive = true, string cs = "", string priority = "");
+    bool handleInterceptHijack(bool interactive = true, string cs = "");
     bool handleCounterCyber();
-    bool handleSearchMissing();
+    bool handleSearchMissing(bool interactive = true, string cs = "");
     bool handleUndo();
     bool handleRedo();
 
