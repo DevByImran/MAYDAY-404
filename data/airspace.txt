@@ -1,0 +1,36 @@
+# Airspace Configuration File
+# Format:
+# SECTOR: <SectorName>, <IsRunway: 0 or 1>, <Description>
+# CORRIDOR: <Sector1>, <Sector2>, <TravelTimeWeight>
+
+# Sectors
+SECTOR: Control Tower, 0, Central Air Traffic Control Operations Hub
+SECTOR: Air Segment, 0, North Sector High-Altitude Corridor
+SECTOR: Cache Fly, 0, East Sector Radar Vectoring Space
+SECTOR: Syntax Sector, 0, West Sector Mountain Approach Zone
+SECTOR: Alpha Tree, 0, South Sector Coastal Vectoring Zone
+SECTOR: Restricted Zone, 0, High Security Military Airspace (Restricted)
+
+# Runways
+SECTOR: Runway 12, 1, West Emergency Runway (Rapid Arrestor Gear)
+SECTOR: Runway 04, 1, East Commercial High-Traffic Runway
+SECTOR: Runway 17, 1, South Standard Runway
+SECTOR: Runway 09, 1, North Low-Traffic Commuter Runway
+
+# Corridors (Bidirectional Edges with weights)
+CORRIDOR: Control Tower, Air Segment, 3
+CORRIDOR: Control Tower, Cache Fly, 4
+CORRIDOR: Control Tower, Syntax Sector, 3
+CORRIDOR: Control Tower, Alpha Tree, 5
+
+CORRIDOR: Air Segment, Runway 09, 2
+CORRIDOR: Air Segment, Syntax Sector, 4
+CORRIDOR: Air Segment, Cache Fly, 5
+
+CORRIDOR: Cache Fly, Runway 04, 2
+
+CORRIDOR: Syntax Sector, Runway 12, 3
+CORRIDOR: Syntax Sector, Alpha Tree, 6
+
+CORRIDOR: Alpha Tree, Runway 17, 2
+CORRIDOR: Alpha Tree, Restricted Zone, 7
